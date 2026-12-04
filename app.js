@@ -6,11 +6,10 @@ const GENRES = ['Narrativa', 'Giallo', 'Thriller', 'Noir', 'Fantasy', 'Fantascie
   'Avventura', 'Umoristico', 'Biografia', 'Saggio', 'Poesia', 'Ragazzi'];
 const TYPES = ['Romanzo', 'Saggio', 'Fumetto', 'Manga', 'Graphic novel', 'Poesia', 'Altro'];
 const STATUSES = { 'da-leggere': 'Da leggere', 'in-lettura': 'In lettura', 'letto': 'Letto', 'prestato': 'Prestato' };
-const APP_VERSION = '8';
+const APP_VERSION = '9';
 const ROOM_NAME = 'Soggiorno';
 const ROOM_ZONES = [
-  { id: 'vsx', shelf: 'Mobile basso sx', label: 'Mobile basso, vano sinistro' },
-  { id: 'vdx', shelf: 'Mobile basso dx', label: 'Mobile basso, vano destro' },
+  { id: 'mb', shelf: 'Mobile basso', label: 'Mobile basso' },
   { id: 'smb', shelf: 'Sopra mobile basso', label: 'Sopra il mobile basso' },
   { id: 'base', shelf: 'Base TV', label: 'Base TV e subwoofer' },
   { id: 'alta', shelf: 'Mensola alta', label: 'Mensola alta' },
@@ -282,15 +281,17 @@ function viewForm(id) {
       <div class="genres">${allGenres.map((g) => `<label><input type="checkbox" name="genres" value="${esc(g)}" ${(b.genres || []).includes(g) ? 'checked' : ''}><span>${esc(g)}</span></label>`).join('')}</div>
     </fieldset>
     <label class="field"><span>Altro genere (facoltativo)</span><input class="input" name="genreExtra" placeholder="Es. Cozy mystery"></label>
-    <h2>Dove si trova</h2>
-    <div class="grid3">
-      <label class="field"><span>Stanza</span><input class="input" name="room" list="dl-room" value="${esc(b.room || '')}" placeholder="Soggiorno"></label>
-      <label class="field"><span>Scaffale</span><input class="input" name="shelf" list="dl-shelf" value="${esc(b.shelf || '')}" placeholder="B"></label>
-      <label class="field"><span>Ripiano</span><input class="input" name="level" list="dl-level" value="${esc(b.level || '')}" placeholder="2"></label>
-    </div>
-    <datalist id="dl-room">${[...new Set([ROOM_NAME, ...uniq('room')])].map((v) => `<option value="${esc(v)}">`).join('')}</datalist>
-    <datalist id="dl-shelf">${[...new Set([...ROOM_ZONES.map((z) => z.shelf), ...uniq('shelf')])].map((v) => `<option value="${esc(v)}">`).join('')}</datalist>
-    <datalist id="dl-level">${uniq('level').map((v) => `<option value="${esc(v)}">`).join('')}</datalist>
+    <fieldset class="field" style="border:0;padding:0;margin:0"><legend style="font-size:1.05rem;font-weight:700;margin-bottom:4px">Dove si trova</legend>
+      <p class="sub" style="margin:0 0 8px">${ROOM_NAME}: scegli la zona come nel modello 3D.</p>
+      <input type="hidden" name="room" value="${esc(b.room || '')}"><input type="hidden" name="shelf" value="${esc(b.shelf || '')}"><input type="hidden" name="level" value="${esc(b.level || '')}">
+      <div class="genres">${(() => {
+        const cur = zoneOf(Object.assign({}, b, { status: 'da-leggere', owned: true }));
+        const other = !cur && (b.room || b.shelf);
+        return ROOM_ZONES.map((z) => `<label><input type="radio" name="zonepick" value="${z.id}" ${cur === z ? 'checked' : ''}><span>${esc(z.label)}</span></label>`).join('') +
+          (other ? `<label><input type="radio" name="zonepick" value="__keep" checked><span>${esc([b.room, b.shelf, b.level && 'ripiano ' + b.level].filter(Boolean).join(', '))}</span></label>` : '') +
+          `<label><input type="radio" name="zonepick" value="" ${!cur && !other ? 'checked' : ''}><span>Da definire</span></label>`;
+      })()}</div>
+    </fieldset>
     <label class="check"><input type="checkbox" name="owned" ${b.owned === false ? '' : 'checked'}>È un libro mio (togli la spunta per prestiti e biblioteca)</label>
     <label class="field"><span>Prestato a</span><input class="input" name="lentTo" value="${esc(b.lentTo || '')}" placeholder="Solo se lo hai prestato"></label>
     <h2>Dettagli</h2>
@@ -665,6 +666,13 @@ function stopCamera() {
 }
 
 // ---------- Azioni ----------
+function pickPlace(fd, get) {
+  const zp = fd.get('zonepick');
+  const z = ROOM_ZONES.find((x) => x.id === zp);
+  if (z) return { room: ROOM_NAME, shelf: z.shelf, level: '' };
+  if (zp === '__keep') return { room: get('room'), shelf: get('shelf'), level: get('level') };
+  return { room: '', shelf: '', level: '' };
+}
 async function saveBook(form) {
   const fd = new FormData(form);
   const get = (k) => String(fd.get(k) || '').trim();
@@ -677,7 +685,7 @@ async function saveBook(form) {
   if (!old && isbn && books.some((b) => cleanIsbn(b.isbn) === isbn) && !confirm('Hai già un libro con questo ISBN. Lo salvo comunque?')) return;
   const b = Object.assign({}, old || {}, {
     id, title, authors: get('authors'), isbn, publisher: get('publisher'), year: get('year'), pages: parseInt(get('pages'), 10) || '',
-    type: get('type'), genres: [...new Set(genres)], room: get('room'), shelf: get('shelf'), level: get('level'), status: get('status'),
+    type: get('type'), genres: [...new Set(genres)], ...pickPlace(fd, get), status: get('status'),
     lentTo: get('lentTo'), owned: fd.get('owned') === 'on', series: get('series'), volume: get('volume'), notes: get('notes'),
     cover: get('cover'), addedAt: (old && old.addedAt) || today()
   });
@@ -1031,6 +1039,8 @@ document.addEventListener('submit', async (e) => {
   try {
     await DB.open();
     books = await DB.all('books');
+    const moved = books.filter((b) => ['mobilebassosx', 'mobilebassodx'].includes(normKey(b.shelf)));
+    if (moved.length) { moved.forEach((b) => { b.shelf = 'Mobile basso'; b.level = ''; }); await DB.putMany('books', moved); }
     readings = await DB.all('readings');
   } catch (e) {
     $('#app').innerHTML = '<div class="empty"><p>Impossibile aprire l’archivio del telefono. Esci dalla navigazione in incognito e riprova.</p></div>';

@@ -40,7 +40,7 @@ window.Room3D = function (stage, zoneData, opts) {
   const BLK = '#1f1c21', WHT = '#f1efe9';
   /* mobile basso nero a sinistra */
   box(-1.58, -0.93, 0, 0.02, 0, 0.4, BLK); box(-1.58, -0.93, 0.36, 0.38, 0, 0.4, BLK); box(-1.58, -0.93, 0, 0.38, 0, 0.02, BLK);
-  box(-1.58, -1.56, 0, 0.38, 0, 0.4, BLK); box(-0.95, -0.93, 0, 0.38, 0, 0.4, BLK); box(-1.265, -1.245, 0, 0.38, 0, 0.4, BLK);
+  box(-1.58, -1.56, 0, 0.38, 0, 0.4, BLK); box(-0.95, -0.93, 0, 0.38, 0, 0.4, BLK);
   box(-1.55, -1.19, 0.38, 0.5, 0.08, 0.34, '#5f95b4'); box(-1.51, -1.23, 0.5, 0.53, 0.12, 0.3, '#e9e6df');
   /* base TV, subwoofer, TV */
   box(-0.93, 0.87, 0.03, 0.41, 0, 0.42, WHT); box(-0.93, 0.87, 0.41, 0.44, 0, 0.42, BLK);
@@ -84,8 +84,7 @@ window.Room3D = function (stage, zoneData, opts) {
 
   /* zone libri: posizione, file di libri (runs), pile orizzontali, riquadro di selezione */
   const GEO = {
-    vsx: { pos: [-1.555, 0.025, 0.2], rot: 0, runs: [[0, 0.285]], h: 0.27, kind: 'comic', area: [-1.56, -1.265, 0.02, 0.36, 0.03, 0.39] },
-    vdx: { pos: [-1.24, 0.025, 0.2], rot: 0, runs: [[0, 0.285]], h: 0.27, kind: 'comic', area: [-1.245, -0.95, 0.02, 0.36, 0.03, 0.39] },
+    mb: { pos: [-1.555, 0.025, 0.2], rot: 0, runs: [[0, 0.6]], h: 0.27, kind: 'comic', area: [-1.56, -0.95, 0.02, 0.36, 0.03, 0.39] },
     smb: { pos: [-1.165, 0.38, 0.2], rot: 0, runs: [[0, 0.21]], h: 0.23, kind: 'mix', area: [-1.17, -0.94, 0.38, 0.62, 0.08, 0.34] },
     base: { pos: [0.22, 0.44, 0.24], rot: 0, runs: [[0, 0.33], [0.64, 0.79]], h: 0.23, kind: 'mix', area: [0.21, 1.02, 0.44, 0.68, 0.12, 0.38] },
     alta: { pos: [-0.74, 1.72, 0.13], rot: 0, runs: [[0, 0.3]], stack: -0.19, h: 0.22, kind: 'dark', area: [-0.94, -0.43, 1.72, 1.95, 0.03, 0.23] },
@@ -140,7 +139,8 @@ window.Room3D = function (stage, zoneData, opts) {
 
   /* camera */
   let tween = null, sel = null;
-  const VIEWS = { tv: [[0, 1.3, 2.6], [0, 1.05, 0.3]], sofa: [[-0.6, 1.05, 3.05], [0, 1.0, 0.2]], room: [[-1.65, 2.5, 3.45], [0.4, 0.6, 1.2]], rad: [[0.1, 1.4, 1.6], [1.85, 0.9, 2.1]] };
+  const narrow = stage.clientWidth / Math.max(1, stage.clientHeight) < 0.85;
+  const VIEWS = { tv: narrow ? [[-0.2, 1.35, 3.4], [-0.2, 1.0, 0.3]] : [[0, 1.3, 2.6], [0, 1.05, 0.3]], sofa: [[-0.6, 1.05, 3.05], [0, 1.0, 0.2]], room: [[-1.65, 2.5, 3.45], [0.4, 0.6, 1.2]], rad: [[0.1, 1.4, 1.6], [1.85, 0.9, 2.1]] };
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   function fly(p, t) { tween = { t0: performance.now(), p0: cam.position.clone(), q0: ctr.target.clone(), p1: p, q1: t }; }
   function view(v) { const d = VIEWS[v] || VIEWS.tv; fly(new T.Vector3(...d[0]), new T.Vector3(...d[1])); }
