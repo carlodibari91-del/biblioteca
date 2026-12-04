@@ -6,6 +6,18 @@ const GENRES = ['Narrativa', 'Giallo', 'Thriller', 'Noir', 'Fantasy', 'Fantascie
   'Avventura', 'Umoristico', 'Biografia', 'Saggio', 'Poesia', 'Ragazzi'];
 const TYPES = ['Romanzo', 'Saggio', 'Fumetto', 'Manga', 'Graphic novel', 'Poesia', 'Altro'];
 const STATUSES = { 'da-leggere': 'Da leggere', 'in-lettura': 'In lettura', 'letto': 'Letto', 'prestato': 'Prestato' };
+const APP_VERSION = '8';
+const ROOM_NAME = 'Soggiorno';
+const ROOM_ZONES = [
+  { id: 'vsx', shelf: 'Mobile basso sx', label: 'Mobile basso, vano sinistro' },
+  { id: 'vdx', shelf: 'Mobile basso dx', label: 'Mobile basso, vano destro' },
+  { id: 'smb', shelf: 'Sopra mobile basso', label: 'Sopra il mobile basso' },
+  { id: 'base', shelf: 'Base TV', label: 'Base TV e subwoofer' },
+  { id: 'alta', shelf: 'Mensola alta', label: 'Mensola alta' },
+  { id: 'bassa', shelf: 'Mensola bassa', label: 'Mensola bassa' },
+  { id: 'pens', shelf: 'Sopra pensile', label: 'Sopra il pensile' },
+  { id: 'rad', shelf: 'Mensola termosifone', label: 'Mensola termosifone' }
+];
 const MONTHS = ['G', 'F', 'M', 'A', 'M', 'G', 'L', 'A', 'S', 'O', 'N', 'D'];
 
 const PALETTES = {
@@ -33,18 +45,19 @@ const thisYear = () => new Date().getFullYear();
 const fmtDate = (iso, withYear) => iso ? new Date(iso + 'T00:00').toLocaleDateString('it-IT', withYear ? { day: 'numeric', month: 'short', year: 'numeric' } : { day: 'numeric', month: 'short' }) : '';
 const nf = (n) => Number(n).toLocaleString('it-IT', { maximumFractionDigits: 1 });
 const byTitle = (a, b) => (a.title || '').localeCompare(b.title || '', 'it', { sensitivity: 'base' });
-const fmtEnd = (e) => !e ? '' : e.length >= 10 ? fmtDate(e.slice(0, 10)) : e.length === 7 ? new Date(e + '-01T00:00').toLocaleDateString('it-IT', { month: 'short' }) : '';
-function yearOptions(sel, firstLabel) {
+const fmtEnd = (e) => !e || e === '?' ? '' : e.length >= 10 ? fmtDate(e.slice(0, 10)) : e.length === 7 ? new Date(e + '-01T00:00').toLocaleDateString('it-IT', { month: 'short' }) : '';
+function yearOptions(sel, firstLabel, withUnknown) {
   let o = firstLabel ? `<option value="" ${!sel ? 'selected' : ''}>${firstLabel}</option>` : '';
+  if (withUnknown) o += `<option value="?" ${sel === '?' ? 'selected' : ''}>Non lo ricordo</option>`;
   for (let y = thisYear(); y >= 2020; y--) o += `<option ${String(y) === sel ? 'selected' : ''}>${y}</option>`;
-  if (sel && +sel < 2020) o += `<option selected>${sel}</option>`;
+  if (sel && sel !== '?' && +sel < 2020) o += `<option selected>${sel}</option>`;
   return o;
 }
 function askYear(msg) {
   const v = prompt(msg || 'In che anno l’hai letto? Lascia vuoto se non lo ricordi.', '');
   if (v === null) return null;
   const y = v.trim();
-  if (!y) return '';
+  if (!y) return '?';
   if (!/^\d{4}$/.test(y) || +y > thisYear() || +y < 1900) { toast('Scrivi l’anno con 4 cifre, per esempio 2019'); return null; }
   return y;
 }
@@ -114,7 +127,7 @@ darkQuery.addEventListener('change', applyTheme);
 // ---------- Stato ----------
 let books = [];
 let readings = [];
-const ui = { q: '', status: 'tutti', genre: '', sort: 'titolo', place: null, addTab: 'scan', results: null, lastQ: '', draft: null, letTab: 'anno', yearFilter: 'tutti', statYear: thisYear(), importReport: '', search: null };
+const ui = { q: '', status: 'tutti', genre: '', sort: 'titolo', place: null, addTab: 'scan', results: null, lastQ: '', draft: null, letTab: 'anno', yearFilter: 'tutti', statYear: thisYear(), importReport: '', search: null, placeDraft: null, zone3d: null, book3d: null };
 
 const bookById = (id) => books.find((b) => b.id === id);
 const readingsOf = (id) => readings.filter((r) => r.bookId === id).sort((a, b) => (b.end || b.start || '9').localeCompare(a.end || a.start || '9'));
@@ -128,7 +141,7 @@ function coverHTML(b, size = '') {
 function placeText(b) {
   if (b.status === 'prestato') return 'Prestato' + (b.lentTo ? ' a ' + b.lentTo : '');
   if (b.owned === false) return 'Non è mio';
-  const parts = [b.room, b.shelf && 'scaffale ' + b.shelf, b.level && 'ripiano ' + b.level].filter(Boolean);
+  const parts = [b.room, b.shelf, b.level && 'ripiano ' + b.level].filter(Boolean);
   return parts.length ? parts.join(', ') : 'Posizione da indicare';
 }
 function starsText(n) { return n ? '★★★★★'.slice(0, n) + '☆☆☆☆☆'.slice(0, 5 - n) : ''; }
@@ -165,7 +178,7 @@ function viewLibreria() {
     <select class="input" id="genre" aria-label="Filtra per genere"><option value="">Tutti i generi</option>${[...used].sort().map((g) => `<option ${ui.genre === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select>
     <select class="input" id="sort" aria-label="Ordina"><option value="titolo" ${ui.sort === 'titolo' ? 'selected' : ''}>Per titolo</option><option value="autore" ${ui.sort === 'autore' ? 'selected' : ''}>Per autore</option><option value="recenti" ${ui.sort === 'recenti' ? 'selected' : ''}>Aggiunti di recente</option></select>
   </div>
-  ${ui.place ? `<div class="placebar"><span>${esc([ui.place.room || 'Senza posizione', ui.place.shelf && 'scaffale ' + ui.place.shelf, ui.place.level && 'ripiano ' + ui.place.level].filter(Boolean).join(', '))}</span><button data-act="clearplace" aria-label="Togli filtro posizione">${ICON.x}</button></div>` : ''}
+  ${ui.place ? `<div class="placebar"><span>${esc([ui.place.room || 'Senza posizione', ui.place.shelf, ui.place.level && 'ripiano ' + ui.place.level].filter(Boolean).join(', '))}</span><button data-act="clearplace" aria-label="Togli filtro posizione">${ICON.x}</button></div>` : ''}
   <div class="list" id="list">${listHTML()}</div>`;
 }
 function listHTML() {
@@ -195,11 +208,13 @@ function viewScaffali() {
   const rooms = Object.keys(tree).sort((a, b) => (a === '') - (b === '') || a.localeCompare(b, 'it'));
   if (!rooms.length) {
     return `<div class="head"><div><h1>Scaffali</h1></div></div>
+  <a class="banner" href="#/stanza" style="text-decoration:none;color:inherit"><span><b>Soggiorno 3D</b><br><span class="sub">Muoviti nella stanza e trova dove sono i libri</span></span><span style="font-weight:700;color:var(--title)">Apri</span></a>
       <div class="empty"><p>Quando aggiungi un libro indica stanza, scaffale e ripiano: qui vedrai la mappa della tua casa.</p><a class="btn" href="#/aggiungi">Aggiungi un libro</a></div>`;
   }
   const spines = (arr) => arr.slice(0, 30).map((b, i) => `<i style="height:${30 + ((i * 7 + (b.title || '').length) % 5) * 5}px;background:${['var(--dark)', 'var(--primary)', 'var(--muted)', 'var(--bar)'][i % 4]}"></i>`).join('');
   const nat = (a, b) => a.localeCompare(b, 'it', { numeric: true });
   return `<div class="head"><div><h1>Scaffali</h1><p class="sub">Tocca un ripiano per vedere i suoi libri</p></div></div>
+  <a class="banner" href="#/stanza" style="text-decoration:none;color:inherit"><span><b>Soggiorno 3D</b><br><span class="sub">Muoviti nella stanza e trova dove sono i libri</span></span><span style="font-weight:700;color:var(--title)">Apri</span></a>
   ${rooms.map((r) => `<section class="stack"><h2>${esc(r || 'Senza posizione')}</h2>
     ${Object.keys(tree[r]).sort(nat).map((s) => {
       const levels = tree[r][s];
@@ -226,10 +241,18 @@ function viewAggiungi() {
     <div class="list" id="results">${results === null ? '<p class="sub">Funziona anche per fumetti e manga: scrivi il titolo e il numero del volume.</p>' : resultsHTML(results)}</div>`}
   <button class="btn quiet block" data-act="manual">Inserisci a mano</button>`;
 }
+function searchNotes() {
+  const st = ui.search; if (!st) return '';
+  const n = [];
+  if (st.keyBad) n.push(`Google ha rifiutato la tua chiave (errore ${st.keyBad}): ho cercato senza chiave. Controllala in Dati.`);
+  if (st.gErr) n.push(`Google Books non ha risposto (${esc(st.gErr)}).`);
+  if (st.olErr) n.push(`Open Library non ha risposto (${esc(st.olErr)}).`);
+  return n.length ? `<p class="note">${n.join('<br>')}</p>` : '';
+}
 function resultsHTML(list) {
-  if (!list.length) return '<p class="sub">Nessun risultato. Prova con meno parole oppure inserisci il libro a mano.</p>';
+  if (!list.length) return searchNotes() + '<p class="sub">Nessun risultato. Prova con meno parole oppure inserisci il libro a mano.</p>';
   const more = ui.search && !(ui.search.gDone && ui.search.olDone);
-  return `<p class="sub" style="margin:0 0 4px">${list.length} risultati. Non trovi il libro? Aggiungi l’autore o l’editore alla ricerca.</p>` +
+  return searchNotes() + `<p class="sub" style="margin:0 0 4px">${list.length} risultati. Non trovi il libro? Aggiungi l’autore o l’editore alla ricerca.</p>` +
     list.map((d, i) => `<button class="row" data-act="pick" data-i="${i}">${coverHTML(d)}
     <div class="meta"><span class="t">${esc(d.title)}</span><span class="a">${esc(d.authors || 'Autore sconosciuto')}</span><span class="where">${esc([d.publisher, d.year].filter(Boolean).join(', '))}</span></div></button>`).join('') +
     (more ? '<button class="btn quiet block" data-act="more" style="margin-top:12px">Mostra altri risultati</button>' : '<p class="sub" style="margin-top:12px">Non ci sono altri risultati.</p>');
@@ -237,7 +260,8 @@ function resultsHTML(list) {
 
 function viewForm(id) {
   const isNew = !id;
-  const b = isNew ? (ui.draft || {}) : bookById(id);
+  let b = isNew ? (ui.draft || {}) : bookById(id);
+  if (isNew && ui.placeDraft) b = Object.assign({}, b, { room: b.room || ui.placeDraft.room, shelf: b.shelf || ui.placeDraft.shelf });
   if (!b) return notFound();
   const uniq = (k) => [...new Set(books.map((x) => x[k]).filter(Boolean))].sort((a, c) => a.localeCompare(c, 'it', { numeric: true }));
   const allGenres = [...new Set([...GENRES, ...(b.genres || [])])];
@@ -253,7 +277,7 @@ function viewForm(id) {
       <label class="field"><span>Tipo</span><select class="input" name="type">${TYPES.map((t) => `<option ${t === type ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
       <label class="field"><span>Stato</span><select class="input" name="status">${Object.keys(STATUSES).map((k) => `<option value="${k}" ${k === status ? 'selected' : ''}>${STATUSES[k]}</option>`).join('')}</select></label>
     </div>
-    ${isNew || !readingsOf(id).some((r) => r.end) ? `<label class="field" id="yearwrap" ${status === 'letto' ? '' : 'hidden'}><span>Anno di lettura</span><select class="input" name="readYear">${yearOptions('', 'Non lo ricordo')}</select></label>` : ''}
+    ${isNew || !readingsOf(id).some((r) => r.end) ? `<label class="field" id="yearwrap" ${status === 'letto' ? '' : 'hidden'}><span>Anno di lettura</span><select class="input" name="readYear">${yearOptions('?', '', true)}</select></label>` : ''}
     <fieldset class="field" style="border:0;padding:0;margin:0"><legend style="font-size:.85rem;font-weight:600;color:var(--muted);margin-bottom:6px">Generi</legend>
       <div class="genres">${allGenres.map((g) => `<label><input type="checkbox" name="genres" value="${esc(g)}" ${(b.genres || []).includes(g) ? 'checked' : ''}><span>${esc(g)}</span></label>`).join('')}</div>
     </fieldset>
@@ -264,8 +288,8 @@ function viewForm(id) {
       <label class="field"><span>Scaffale</span><input class="input" name="shelf" list="dl-shelf" value="${esc(b.shelf || '')}" placeholder="B"></label>
       <label class="field"><span>Ripiano</span><input class="input" name="level" list="dl-level" value="${esc(b.level || '')}" placeholder="2"></label>
     </div>
-    <datalist id="dl-room">${uniq('room').map((v) => `<option value="${esc(v)}">`).join('')}</datalist>
-    <datalist id="dl-shelf">${uniq('shelf').map((v) => `<option value="${esc(v)}">`).join('')}</datalist>
+    <datalist id="dl-room">${[...new Set([ROOM_NAME, ...uniq('room')])].map((v) => `<option value="${esc(v)}">`).join('')}</datalist>
+    <datalist id="dl-shelf">${[...new Set([...ROOM_ZONES.map((z) => z.shelf), ...uniq('shelf')])].map((v) => `<option value="${esc(v)}">`).join('')}</datalist>
     <datalist id="dl-level">${uniq('level').map((v) => `<option value="${esc(v)}">`).join('')}</datalist>
     <label class="check"><input type="checkbox" name="owned" ${b.owned === false ? '' : 'checked'}>È un libro mio (togli la spunta per prestiti e biblioteca)</label>
     <label class="field"><span>Prestato a</span><input class="input" name="lentTo" value="${esc(b.lentTo || '')}" placeholder="Solo se lo hai prestato"></label>
@@ -307,7 +331,7 @@ function viewLibro(id) {
   <section class="stack" style="gap:0"><h2>Letture</h2>
     ${rs.length ? rs.map((r) => `<div class="reading">
       <div class="dates">
-        <label class="field"><span>Anno di lettura</span><select class="input" data-rid="${esc(r.id)}" data-k="year">${yearOptions(r.end ? r.end.slice(0, 4) : '', 'In corso')}</select></label>
+        <label class="field"><span>Anno di lettura</span><select class="input" data-rid="${esc(r.id)}" data-k="year">${yearOptions(r.end ? r.end.slice(0, 4) : '', 'In corso', true)}</select></label>
         <label class="field"><span>Finito il (facoltativo)</span><input class="input" type="date" data-rid="${esc(r.id)}" data-k="end" value="${esc(r.end && r.end.length === 10 ? r.end : '')}"></label>
         <button class="iconbtn" data-act="delreading" data-rid="${esc(r.id)}" aria-label="Elimina questa lettura">${ICON.x}</button>
       </div>
@@ -316,6 +340,7 @@ function viewLibro(id) {
     </div>`).join('') : '<p class="sub">Nessuna lettura registrata.</p>'}
   </section>
   ${b.notes ? `<section class="stack" style="gap:6px"><h2>Note</h2><p style="margin:0;white-space:pre-wrap">${esc(b.notes)}</p></section>` : ''}
+  ${zoneOf(b) ? `<a class="btn quiet block" href="#/stanza/${esc(id)}">Vedi dov’è nel soggiorno 3D</a>` : ''}
   <button class="btn plain block" data-act="delbook" data-id="${esc(id)}">Elimina libro</button>`;
 }
 
@@ -336,22 +361,24 @@ function readRow(r) {
 function perAnnoHTML() {
   const current = readings.filter((r) => !r.end && bookById(r.bookId));
   const fin = finished();
-  const years = [...new Set(fin.map((r) => r.end.slice(0, 4)))].sort().reverse();
+  const unknown = fin.filter((r) => r.end === '?');
+  const years = [...new Set(fin.filter((r) => r.end !== '?').map((r) => r.end.slice(0, 4)))].sort().reverse();
+  if (unknown.length) years.push('?');
   if (!fin.length && !current.length) {
     return `<div class="empty"><p>Quando finisci un libro, aprilo e tocca «Ho finito di leggerlo»: comparirà qui, diviso per anno.</p></div>`;
   }
   const shown = ui.yearFilter === 'tutti' ? years : years.filter((y) => y === ui.yearFilter);
   return `${current.length ? `<section class="stack" style="gap:0"><h2>In lettura ora</h2>${current.map(readRow).join('')}</section>` : ''}
   ${years.length ? `<div class="chips" role="group" aria-label="Scegli l’anno"><button class="chip" data-act="yearfilter" data-v="tutti" aria-pressed="${ui.yearFilter === 'tutti'}">Tutti</button>
-    ${years.map((y) => `<button class="chip" data-act="yearfilter" data-v="${y}" aria-pressed="${ui.yearFilter === y}">${y} · ${fin.filter((r) => r.end.startsWith(y)).length}</button>`).join('')}</div>` : ''}
+    ${years.map((y) => `<button class="chip" data-act="yearfilter" data-v="${y}" aria-pressed="${ui.yearFilter === y}">${y === '?' ? 'Anno non ricordato' : y} · ${fin.filter((r) => r.end.startsWith(y)).length}</button>`).join('')}</div>` : ''}
   ${shown.map((y) => {
     const list = fin.filter((r) => r.end.startsWith(y)).sort((a, b) => b.end.localeCompare(a.end));
-    return `<section class="stack" style="gap:0"><div style="display:flex;justify-content:space-between;align-items:baseline;padding-bottom:6px;border-bottom:2px solid var(--dark)"><h2 style="font-family:var(--serif);font-size:1.5rem;color:var(--title)">${y}</h2><span class="sub">${list.length === 1 ? '1 libro' : list.length + ' libri'}</span></div>${list.map(readRow).join('')}</section>`;
+    return `<section class="stack" style="gap:0"><div style="display:flex;justify-content:space-between;align-items:baseline;padding-bottom:6px;border-bottom:2px solid var(--dark)"><h2 style="font-family:var(--serif);font-size:1.5rem;color:var(--title)">${y === '?' ? 'Anno non ricordato' : y}</h2><span class="sub">${list.length === 1 ? '1 libro' : list.length + ' libri'}</span></div>${list.map(readRow).join('')}</section>`;
   }).join('')}`;
 }
 function statsHTML() {
   const fin = finished();
-  const years = [...new Set([...fin.map((r) => r.end.slice(0, 4)), String(thisYear())])].sort();
+  const years = [...new Set([...fin.filter((r) => /^\d{4}/.test(r.end)).map((r) => r.end.slice(0, 4)), String(thisYear())])].sort();
   const Y = String(ui.statYear);
   const inY = (y) => fin.filter((r) => r.end.startsWith(y));
   const cur = inY(Y), prev = inY(String(+Y - 1));
@@ -430,7 +457,57 @@ function viewDati() {
     </div>
     <p class="sub">In modalità scura, o automatica con il telefono in tema scuro, l’app usa sempre «Lettura notturna».</p>
   </section>
-  <button class="btn plain block" data-act="wipe">Cancella tutti i dati</button>`;
+  <button class="btn plain block" data-act="wipe">Cancella tutti i dati</button>
+  <p class="sub" style="text-align:center;margin:0">Versione ${APP_VERSION}</p>`;
+}
+// ---------- Soggiorno 3D ----------
+function zoneOf(b) {
+  if (!b || b.status === 'prestato' || b.owned === false || normKey(b.room) !== normKey(ROOM_NAME)) return null;
+  return ROOM_ZONES.find((z) => normKey(z.shelf) === normKey(b.shelf)) || null;
+}
+const booksInZone = (z) => books.filter((b) => zoneOf(b) === z).sort((a, b) => (a.series && a.series === b.series) ? (parseFloat(a.volume) || 0) - (parseFloat(b.volume) || 0) : byTitle(a, b));
+function viewStanza() {
+  const placed = books.filter((b) => zoneOf(b)).length;
+  return `<div class="head"><div><h1>Soggiorno 3D</h1><p class="sub">${placed === 1 ? '1 libro posizionato' : placed + ' libri posizionati'}</p></div><a class="iconbtn" href="#/scaffali" aria-label="Torna agli scaffali">${ICON.back}</a></div>
+  <div style="position:relative"><label class="searchbox">${ICON.search}<span class="sr">Cerca nella stanza</span><input id="q3" type="search" placeholder="Dov’è… (titolo o autore)" autocomplete="off"></label><div class="sugg3" id="sugg3" hidden></div></div>
+  <div class="seg" role="group" aria-label="Punto di vista">${[['tv', 'Parete TV'], ['sofa', 'Divano'], ['room', 'Stanza'], ['rad', 'Termos.']].map(([k, l]) => `<button data-act="view3d" data-v="${k}" aria-pressed="false">${l}</button>`).join('')}</div>
+  <div class="stage3d" id="stage3d"><p class="loading3d">Carico la stanza…</p></div>
+  <div class="chips" id="chips3d" role="group" aria-label="Zone">${zoneChips()}</div>
+  <div id="panel3d" class="stack">${zonePanel()}</div>`;
+}
+function zoneChips() { return ROOM_ZONES.map((z) => `<button class="chip" data-act="zone3d" data-z="${z.id}" aria-pressed="${ui.zone3d === z.id}">${esc(z.label)} ${booksInZone(z).length}</button>`).join(''); }
+function zonePanel() {
+  const loose = books.filter((b) => normKey(b.room) === normKey(ROOM_NAME) && !zoneOf(b) && b.status !== 'prestato' && b.owned !== false).length;
+  if (!ui.zone3d) {
+    return `<p class="sub" style="margin:0">Tocca una zona nella stanza o un nome qui sopra. Per mettere un libro in una zona, nella sua scheda scrivi Stanza «${ROOM_NAME}» e come Scaffale il nome della zona (es. «Base TV»): li trovi già nei suggerimenti.</p>
+    ${loose ? `<div class="banner"><span>${loose === 1 ? '1 libro' : loose + ' libri'} in ${ROOM_NAME.toLowerCase()} senza una zona riconosciuta.</span><a href="#/scaffali">Vedi negli scaffali</a></div>` : ''}`;
+  }
+  const z = ROOM_ZONES.find((x) => x.id === ui.zone3d);
+  const list = booksInZone(z);
+  return `<div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px"><h2 style="font-family:var(--serif);font-size:1.4rem;color:var(--title)">${esc(z.label)}</h2><span class="sub">${list.length === 1 ? '1 libro' : list.length + ' libri'}</span></div>
+  <button class="btn ghost block" data-act="addhere" data-z="${z.id}">Aggiungi un libro qui</button>
+  <div class="list">${list.length ? list.map((b) => `<div class="${b.id === ui.book3d ? 'hit3d' : ''}">${bookRow(b)}</div>`).join('') : `<p class="sub">Nessun libro in questa zona. Scaffale da usare: «${esc(z.shelf)}».</p>`}</div>`;
+}
+let room3d = null;
+async function mountRoom(bookId) {
+  const stage = $('#stage3d');
+  try {
+    if (!window.THREE) await loadScript('https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js');
+    if (!THREE.OrbitControls) await loadScript('https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js');
+    if (!window.Room3D) await loadScript('room3d.js?v=' + APP_VERSION);
+  } catch (e) { if (stage) stage.innerHTML = '<p class="loading3d">Per la prima apertura serve la connessione. Riprova quando sei online.</p>'; return; }
+  if (currentRoute().name !== 'stanza' || !$('#stage3d')) return;
+  room3d = window.Room3D($('#stage3d'), ROOM_ZONES.map((z) => ({ id: z.id, label: z.label, books: booksInZone(z).map((b) => ({ id: b.id, title: b.title, pages: +b.pages || 0 })) })), {
+    onSelect: (zid, bid) => { ui.zone3d = zid; ui.book3d = bid; refresh3d(); }
+  });
+  const b = bookId && bookById(bookId), z = zoneOf(b);
+  if (z) { ui.zone3d = z.id; ui.book3d = b.id; room3d.select(z.id, b.id); refresh3d(); }
+  else if (ui.zone3d) room3d.select(ui.zone3d, ui.book3d);
+}
+function refresh3d() {
+  const c = $('#chips3d'), p = $('#panel3d');
+  if (c) c.innerHTML = zoneChips();
+  if (p) { p.innerHTML = zonePanel(); const h = p.querySelector('.hit3d'); if (h) h.scrollIntoView({ block: 'nearest' }); }
 }
 function notFound() { return `<div class="empty"><p>Questo libro non esiste più.</p><a class="btn" href="#/libreria">Torna alla biblioteca</a></div>`; }
 
@@ -438,13 +515,15 @@ function notFound() { return `<div class="empty"><p>Questo libro non esiste più
 function currentRoute() { const [name, arg] = (location.hash.replace(/^#\/?/, '') || 'libreria').split('/'); return { name, arg: arg && decodeURIComponent(arg) }; }
 function render() {
   stopCamera();
+  if (room3d) { room3d.destroy(); room3d = null; }
   const { name, arg } = currentRoute();
-  const views = { libreria: viewLibreria, scaffali: viewScaffali, aggiungi: viewAggiungi, nuovo: () => viewForm(null), modifica: () => viewForm(arg), libro: () => viewLibro(arg), letture: viewLetture, dati: viewDati };
+  const views = { libreria: viewLibreria, scaffali: viewScaffali, aggiungi: viewAggiungi, nuovo: () => viewForm(null), modifica: () => viewForm(arg), libro: () => viewLibro(arg), letture: viewLetture, dati: viewDati, stanza: viewStanza };
   const app = $('#app');
   app.innerHTML = (views[name] || viewLibreria)();
-  const tab = { nuovo: 'aggiungi', modifica: 'libreria', libro: 'libreria' }[name] || name;
+  const tab = { nuovo: 'aggiungi', modifica: 'libreria', libro: 'libreria', stanza: 'scaffali' }[name] || name;
   document.querySelectorAll('nav.tabs a').forEach((a) => { if (a.dataset.tab === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   if (name === 'aggiungi' && ui.addTab === 'scan') startCamera();
+  if (name === 'stanza') mountRoom(arg);
   if (name === 'dati' && viewDati.persisted === undefined && navigator.storage?.persisted) {
     navigator.storage.persisted().then((p) => { viewDati.persisted = p; if (currentRoute().name === 'dati') render(); });
   }
@@ -478,7 +557,9 @@ function fromGoogle(item) {
 }
 async function lookupISBN(isbn) {
   try {
-    const r = await fetch(`https://www.googleapis.com/books/v1/volumes?q=isbn:${isbn}&country=IT${gKey()}`);
+    const iu = `https://www.googleapis.com/books/v1/volumes?q=isbn:${isbn}&country=IT`;
+    let r = await fetch(iu + gKey());
+    if (!r.ok && settings.googleKey) r = await fetch(iu);
     if (r.ok) { const j = await r.json(); if (j.items && j.items.length) { const d = fromGoogle(j.items[0]); d.isbn = isbn; return d; } }
   } catch (e) { /* prova Open Library */ }
   try {
@@ -497,8 +578,10 @@ async function lookupISBN(isbn) {
 const PAGE = 20;
 const resKey = (d) => normKey(d.title) + '|' + normKey(String(d.authors || '').split(',')[0]);
 async function fetchGoogle(q, start) {
-  const r = await fetch(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=${PAGE}&startIndex=${start}&printType=books&country=IT${gKey()}`);
-  if (!r.ok) throw new Error('google');
+  const url = `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=${PAGE}&startIndex=${start}&printType=books&country=IT`;
+  let r = await fetch(url + gKey());
+  if (!r.ok && settings.googleKey) { if (ui.search) ui.search.keyBad = r.status; r = await fetch(url); }
+  if (!r.ok) { let m = ''; try { m = (await r.json()).error.message; } catch (e) { /* senza dettagli */ } throw new Error(r.status + (m ? ': ' + m : '')); }
   return ((await r.json()).items || []).map(fromGoogle);
 }
 async function fetchOL(q, offset) {
@@ -513,11 +596,11 @@ async function nextResults(st) {
   let failures = 0;
   if (!st.gDone) {
     try { const arr = await fetchGoogle(st.q, st.gIndex); st.gIndex += PAGE; if (arr.length < PAGE) st.gDone = true; add(arr); }
-    catch (e) { st.gDone = true; failures++; }
+    catch (e) { st.gDone = true; failures++; st.gErr = e.message || 'nessuna risposta'; }
   }
   if (!st.olDone && fresh.length < 3) {
     try { const arr = await fetchOL(st.q, st.olOffset); st.olOffset += PAGE; if (arr.length < PAGE) st.olDone = true; add(arr); }
-    catch (e) { st.olDone = true; failures++; }
+    catch (e) { st.olDone = true; failures++; st.olErr = e.message || 'nessuna risposta'; }
   }
   if (!fresh.length && failures && st.first) throw new Error('rete');
   st.first = false;
@@ -607,7 +690,7 @@ async function saveBook(form) {
     const open = readingsOf(id).find((r) => !r.end);
     if (open) { open.end = ry; await DB.put('readings', open); } else await addReading({ bookId: id, start: '', end: ry });
   }
-  ui.draft = null;
+  ui.draft = null; ui.placeDraft = null;
   toast(old ? 'Modifiche salvate' : 'Libro aggiunto');
   location.replace('#/libro/' + id);
 }
@@ -632,7 +715,7 @@ function exportCSV() {
   const rows = books.slice().sort(byTitle).map((b) => {
     const rs = readingsOf(b.id).filter((r) => r.end).reverse();
     const lastRated = rs.filter((r) => r.rating).pop();
-    return [b.title, b.authors, b.isbn, b.type, (b.genres || []).join(', '), STATUSES[b.status], rs.map((r) => r.end).join(', '), lastRated ? lastRated.rating : '',
+    return [b.title, b.authors, b.isbn, b.type, (b.genres || []).join(', '), STATUSES[b.status], rs.map((r) => r.end === '?' ? 'Non lo ricordo' : r.end).join(', '), lastRated ? lastRated.rating : '',
       b.room, b.shelf, b.level, b.owned === false ? 'no' : 'sì', b.lentTo, b.series, b.volume, b.publisher, b.year, b.pages, b.notes, b.addedAt].map(csvQ).join(';');
   });
   download(`biblioteca-${today()}.csv`, '\ufeff' + [cols.map(csvQ).join(';'), ...rows].join('\r\n'), 'text/csv;charset=utf-8');
@@ -710,7 +793,9 @@ function recordToBook(o) {
   const genres = s('genres').split(/[,;\/]+/).map((g) => g.trim()).filter(Boolean)
     .map((g) => GENRES.find((x) => normKey(x) === normKey(g)) || g.charAt(0).toUpperCase() + g.slice(1));
   const ends = splitEnds(o.readYears).sort();
+  if (!ends.length && /non lo ricordo|non ricordo|^\s*n\s*\/?\s*a\s*$|^\s*\?\s*$/i.test(cellStr(o.readYears))) ends.push('?');
   const status = STATUS_IN[normKey(s('status'))] || (ends.length ? 'letto' : 'da-leggere');
+  if (status === 'letto' && !ends.length) ends.push('?');
   let isbn = s('isbn');
   if (typeof o.isbn === 'number') isbn = o.isbn.toFixed(0);
   const b = { id: uid(), title: s('title'), authors: s('authors'), isbn: cleanIsbn(isbn), type: typeIn || (s('type') ? 'Altro' : ''), genres: [...new Set(genres)],
@@ -773,11 +858,12 @@ async function importList(file) {
 }
 function exportTXT() {
   const fin = finished();
-  const years = [...new Set(fin.map((r) => r.end.slice(0, 4)))].sort().reverse();
+  const years = [...new Set(fin.filter((r) => r.end !== '?').map((r) => r.end.slice(0, 4)))].sort().reverse();
+  if (fin.some((r) => r.end === '?')) years.push('?');
   let out = `LE MIE LETTURE\nEsportato il ${fmtDate(today(), true)}\n`;
   for (const y of years) {
     const list = fin.filter((r) => r.end.startsWith(y)).sort((a, b) => a.end.localeCompare(b.end));
-    out += `\n${y} — ${list.length} ${list.length === 1 ? 'libro' : 'libri'}\n`;
+    out += `\n${y === '?' ? 'Anno non ricordato' : y} — ${list.length} ${list.length === 1 ? 'libro' : 'libri'}\n`;
     for (const r of list) {
       const b = bookById(r.bookId);
       const when = r.end.length === 10 ? `${r.end.slice(8, 10)}/${r.end.slice(5, 7)}` : r.end.length === 7 ? `   ${r.end.slice(5, 7)}` : '     ';
@@ -812,6 +898,10 @@ document.addEventListener('click', async (e) => {
     case 'place': ui.place = { room: d.room, shelf: d.shelf, level: d.level }; ui.status = 'tutti'; ui.q = ''; location.hash = '#/libreria'; break;
     case 'addtab': ui.addTab = d.v; render(); break;
     case 'manual': ui.draft = {}; location.hash = '#/nuovo'; break;
+    case 'zone3d': ui.zone3d = d.z; ui.book3d = null; if (room3d) room3d.select(d.z); refresh3d(); break;
+    case 'view3d': if (room3d) room3d.view(d.v); break;
+    case 'find3d': { const fb = bookById(d.id), fz = zoneOf(fb); if (!fz) break; ui.zone3d = fz.id; ui.book3d = fb.id; if (room3d) room3d.select(fz.id, fb.id); $('#sugg3').hidden = true; $('#q3').value = ''; $('#q3').blur(); refresh3d(); break; }
+    case 'addhere': { const az = ROOM_ZONES.find((x) => x.id === d.z); ui.placeDraft = { room: ROOM_NAME, shelf: az.shelf }; location.hash = '#/aggiungi'; break; }
     case 'pick': ui.draft = Object.assign({}, ui.results[+d.i]); {
       const dup = ui.draft.isbn && books.find((x) => cleanIsbn(x.isbn) === cleanIsbn(ui.draft.isbn));
       if (dup && !confirm('Hai già un libro con questo ISBN. Aggiungerlo di nuovo?')) { location.hash = '#/libro/' + dup.id; break; }
@@ -892,6 +982,13 @@ document.addEventListener('click', async (e) => {
 
 document.addEventListener('input', (e) => {
   if (e.target.id === 'q') { ui.q = e.target.value; $('#list').innerHTML = listHTML(); }
+  if (e.target.id === 'q3') {
+    const t = normKey(e.target.value), box = $('#sugg3');
+    if (!t) { box.hidden = true; return; }
+    const m = books.filter((b) => zoneOf(b) && (normKey(b.title).includes(t) || normKey(b.authors).includes(t))).slice(0, 6);
+    box.hidden = false;
+    box.innerHTML = m.length ? m.map((b) => `<button data-act="find3d" data-id="${esc(b.id)}">${esc(b.title)} <small>· ${esc(zoneOf(b).label)}</small></button>`).join('') : '<p class="sub" style="padding:10px 12px;margin:0">Nessun libro posizionato con questo nome.</p>';
+  }
 });
 document.addEventListener('change', async (e) => {
   const t = e.target;
@@ -904,7 +1001,7 @@ document.addEventListener('change', async (e) => {
   else if (t.dataset.rid && t.dataset.k) {
     const r = readings.find((x) => x.id === t.dataset.rid);
     const k = t.dataset.k;
-    if (k === 'year') r.end = t.value ? (r.end && r.end.startsWith(t.value) ? r.end : t.value) : '';
+    if (k === 'year') r.end = t.value === '?' ? '?' : t.value ? (r.end && r.end.startsWith(t.value) ? r.end : t.value) : '';
     else if (k === 'end') r.end = t.value || (r.end ? r.end.slice(0, 4) : '');
     else r.start = t.value;
     await DB.put('readings', r);

@@ -1,11 +1,12 @@
 // Service worker: fa funzionare l'app anche senza connessione.
 // Quando modifichi i file dell'app, aumenta il numero di VERSION.
-const VERSION = 'biblioteca-v7';
+const VERSION = 'biblioteca-v8';
 const IMG_CACHE = 'biblioteca-immagini';
 const SHELL = [
   './',
   './index.html',
   './app.js',
+  './room3d.js',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png'
@@ -45,7 +46,7 @@ self.addEventListener('fetch', (e) => {
   }
 
   // Copertine e font: prima la copia salvata, così si vedono anche offline.
-  if (req.destination === 'image' || req.destination === 'font' || url.hostname === 'fonts.googleapis.com') {
+  if (req.destination === 'image' || req.destination === 'font' || url.hostname === 'fonts.googleapis.com' || url.hostname === 'cdnjs.cloudflare.com' || url.hostname === 'cdn.jsdelivr.net') {
     e.respondWith(
       caches.open(IMG_CACHE).then((c) =>
         c.match(req).then(
