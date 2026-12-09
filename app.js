@@ -6,7 +6,10 @@ const GENRES = ['Narrativa', 'Giallo', 'Thriller', 'Noir', 'Fantasy', 'Fantascie
   'Avventura', 'Umoristico', 'Biografia', 'Saggio', 'Poesia', 'Ragazzi'];
 const TYPES = ['Romanzo', 'Saggio', 'Fumetto', 'Manga', 'Graphic novel', 'Poesia', 'Altro'];
 const STATUSES = { 'da-leggere': 'Da leggere', 'in-lettura': 'In lettura', 'letto': 'Letto', 'prestato': 'Prestato' };
-const APP_VERSION = '9';
+const APP_VERSION = '10';
+// Invia l'indirizzo completo della pagina a Google: così la chiave limitata ai «siti web» viene riconosciuta.
+const gFetch = (u) => fetch(u, { referrerPolicy: 'no-referrer-when-downgrade' });
+async function gErrText(r) { try { const j = await r.clone().json(); return (j.error && j.error.message) || ''; } catch (e) { return ''; } }
 const ROOM_NAME = 'Soggiorno';
 const ROOM_ZONES = [
   { id: 'mb', shelf: 'Mobile basso', label: 'Mobile basso' },
@@ -243,7 +246,7 @@ function viewAggiungi() {
 function searchNotes() {
   const st = ui.search; if (!st) return '';
   const n = [];
-  if (st.keyBad) n.push(`Google ha rifiutato la tua chiave (errore ${st.keyBad}): ho cercato senza chiave. Controllala in Dati.`);
+  if (st.keyBad) n.push(`Google ha rifiutato la tua chiave (${esc(st.keyBad)}). Ho riprovato senza chiave.`);
   if (st.gErr) n.push(`Google Books non ha risposto (${esc(st.gErr)}).`);
   if (st.olErr) n.push(`Open Library non ha risposto (${esc(st.olErr)}).`);
   return n.length ? `<p class="note">${n.join('<br>')}</p>` : '';
@@ -559,8 +562,8 @@ function fromGoogle(item) {
 async function lookupISBN(isbn) {
   try {
     const iu = `https://www.googleapis.com/books/v1/volumes?q=isbn:${isbn}&country=IT`;
-    let r = await fetch(iu + gKey());
-    if (!r.ok && settings.googleKey) r = await fetch(iu);
+    let r = await gFetch(iu + gKey());
+    if (!r.ok && settings.googleKey) r = await gFetch(iu);
     if (r.ok) { const j = await r.json(); if (j.items && j.items.length) { const d = fromGoogle(j.items[0]); d.isbn = isbn; return d; } }
   } catch (e) { /* prova Open Library */ }
   try {
@@ -580,8 +583,8 @@ const PAGE = 20;
 const resKey = (d) => normKey(d.title) + '|' + normKey(String(d.authors || '').split(',')[0]);
 async function fetchGoogle(q, start) {
   const url = `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=${PAGE}&startIndex=${start}&printType=books&country=IT`;
-  let r = await fetch(url + gKey());
-  if (!r.ok && settings.googleKey) { if (ui.search) ui.search.keyBad = r.status; r = await fetch(url); }
+  let r = await gFetch(url + gKey());
+  if (!r.ok && settings.googleKey) { if (ui.search) ui.search.keyBad = r.status + ((m) => m ? ': ' + m : '')(await gErrText(r)); r = await gFetch(url); }
   if (!r.ok) { let m = ''; try { m = (await r.json()).error.message; } catch (e) { /* senza dettagli */ } throw new Error(r.status + (m ? ': ' + m : '')); }
   return ((await r.json()).items || []).map(fromGoogle);
 }
@@ -972,7 +975,7 @@ document.addEventListener('click', async (e) => {
       if (!key) { msg.textContent = 'Incolla prima la chiave.'; break; }
       msg.textContent = 'Provo la chiave…';
       try {
-        const r = await fetch(`https://www.googleapis.com/books/v1/volumes?q=calvino&maxResults=5&country=IT&key=${encodeURIComponent(key)}`);
+        const r = await gFetch(`https://www.googleapis.com/books/v1/volumes?q=calvino&maxResults=5&country=IT&key=${encodeURIComponent(key)}`);
         const j = await r.json().catch(() => ({}));
         if (r.ok) msg.textContent = `La chiave funziona: Google ha risposto con ${j.totalItems || 0} risultati. Premi «Salva chiave».`;
         else if (r.status === 400) msg.textContent = 'Chiave non valida: controlla di averla copiata per intero.';
