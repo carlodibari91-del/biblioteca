@@ -6,7 +6,7 @@ const GENRES = ['Narrativa', 'Giallo', 'Thriller', 'Noir', 'Fantasy', 'Fantascie
   'Avventura', 'Umoristico', 'Biografia', 'Saggio', 'Poesia', 'Ragazzi'];
 const TYPES = ['Romanzo', 'Saggio', 'Fumetto', 'Manga', 'Graphic novel', 'Poesia', 'Altro'];
 const STATUSES = { 'da-leggere': 'Da leggere', 'in-lettura': 'In lettura', 'letto': 'Letto', 'prestato': 'Prestato' };
-const APP_VERSION = '10';
+const APP_VERSION = '11';
 // Invia l'indirizzo completo della pagina a Google: così la chiave limitata ai «siti web» viene riconosciuta.
 const gFetch = (u) => fetch(u, { referrerPolicy: 'no-referrer-when-downgrade' });
 async function gErrText(r) { try { const j = await r.clone().json(); return (j.error && j.error.message) || ''; } catch (e) { return ''; } }
@@ -255,7 +255,7 @@ function resultsHTML(list) {
   if (!list.length) return searchNotes() + '<p class="sub">Nessun risultato. Prova con meno parole oppure inserisci il libro a mano.</p>';
   const more = ui.search && !(ui.search.gDone && ui.search.olDone);
   return searchNotes() + `<p class="sub" style="margin:0 0 4px">${list.length} risultati. Non trovi il libro? Aggiungi l’autore o l’editore alla ricerca.</p>` +
-    list.map((d, i) => `<button class="row" data-act="pick" data-i="${i}">${coverHTML(d)}
+    list.map((d, i) => `${!d.it && i > 0 && list[i - 1].it ? '<h3 class="sub" style="margin:16px 0 4px;font-weight:700">Altre lingue</h3>' : ''}<button class="row" data-act="pick" data-i="${i}">${coverHTML(d)}
     <div class="meta"><span class="t">${esc(d.title)}</span><span class="a">${esc(d.authors || 'Autore sconosciuto')}</span><span class="where">${esc([d.publisher, d.year].filter(Boolean).join(', '))}</span></div></button>`).join('') +
     (more ? '<button class="btn quiet block" data-act="more" style="margin-top:12px">Mostra altri risultati</button>' : '<p class="sub" style="margin-top:12px">Non ci sono altri risultati.</p>');
 }
@@ -557,7 +557,7 @@ function fromGoogle(item) {
   const cover = (v.imageLinks && (v.imageLinks.thumbnail || v.imageLinks.smallThumbnail) || '').replace(/^http:/, 'https:');
   const title = [v.title, v.subtitle].filter(Boolean).join(': ');
   return { title, authors: (v.authors || []).join(', '), publisher: v.publisher || '', year: (v.publishedDate || '').slice(0, 4), pages: v.pageCount || '', isbn,
-    cover: cover || (isbn ? `https://covers.openlibrary.org/b/isbn/${isbn}-M.jpg?default=false` : ''), genres: suggestGenres(v.categories), type: suggestType(v.categories, title), fromApi: true };
+    cover: cover || (isbn ? `https://covers.openlibrary.org/b/isbn/${isbn}-M.jpg?default=false` : ''), genres: suggestGenres(v.categories), type: suggestType(v.categories, title), lang: v.language || '', fromApi: true };
 }
 async function lookupISBN(isbn) {
   try {
@@ -581,37 +581,43 @@ async function lookupISBN(isbn) {
 }
 const PAGE = 20;
 const resKey = (d) => normKey(d.title) + '|' + normKey(String(d.authors || '').split(',')[0]);
-async function fetchGoogle(q, start) {
-  const url = `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=${PAGE}&startIndex=${start}&printType=books&country=IT`;
+async function fetchGoogle(q, start, it) {
+  const url = `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=${PAGE}&startIndex=${start}&printType=books&country=IT${it ? '&langRestrict=it' : ''}`;
   let r = await gFetch(url + gKey());
   if (!r.ok && settings.googleKey) { if (ui.search) ui.search.keyBad = r.status + ((m) => m ? ': ' + m : '')(await gErrText(r)); r = await gFetch(url); }
   if (!r.ok) { let m = ''; try { m = (await r.json()).error.message; } catch (e) { /* senza dettagli */ } throw new Error(r.status + (m ? ': ' + m : '')); }
   return ((await r.json()).items || []).map(fromGoogle);
 }
-async function fetchOL(q, offset) {
-  const r = await fetch(`https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&limit=${PAGE}&offset=${offset}&fields=title,author_name,isbn,publisher,first_publish_year,cover_i,subject,number_of_pages_median`);
-  if (!r.ok) throw new Error('ol');
+async function fetchOL(q, offset, it) {
+  const r = await fetch(`https://openlibrary.org/search.json?q=${encodeURIComponent(q + (it ? ' language:ita' : ''))}&limit=${PAGE}&offset=${offset}&fields=title,author_name,isbn,publisher,first_publish_year,cover_i,subject,number_of_pages_median,language`);
+  if (!r.ok) throw new Error(String(r.status));
   return ((await r.json()).docs || []).map(fromOpenLibrary);
 }
-// Prende la pagina successiva: prima da Google, poi (quando Google è finito o trova poco) da Open Library.
+// Ordine delle fonti: prima i libri in italiano (Google, poi Open Library), poi tutte le lingue.
+const SOURCES = [{ g: true, it: true }, { g: false, it: true }, { g: true, it: false }, { g: false, it: false }];
 async function nextResults(st) {
   const fresh = [];
-  const add = (arr) => arr.forEach((d) => { const k = resKey(d); if (!st.seen.has(k)) { st.seen.add(k); fresh.push(d); } });
   let failures = 0;
-  if (!st.gDone) {
-    try { const arr = await fetchGoogle(st.q, st.gIndex); st.gIndex += PAGE; if (arr.length < PAGE) st.gDone = true; add(arr); }
-    catch (e) { st.gDone = true; failures++; st.gErr = e.message || 'nessuna risposta'; }
+  while (st.src < SOURCES.length && fresh.length < PAGE / 2) {
+    const src = SOURCES[st.src];
+    try {
+      const arr = src.g ? await fetchGoogle(st.q, st.offs[st.src], src.it) : await fetchOL(st.q, st.offs[st.src], src.it);
+      st.offs[st.src] += PAGE;
+      arr.forEach((d) => { const k = resKey(d); if (!st.seen.has(k)) { st.seen.add(k); d.it = src.it || d.lang === 'it'; fresh.push(d); } });
+      if (arr.length < PAGE) st.src++;
+    } catch (e) {
+      failures++;
+      if (src.g) st.gErr = e.message || 'nessuna risposta'; else st.olErr = e.message || 'nessuna risposta';
+      st.src++;
+    }
   }
-  if (!st.olDone && fresh.length < 3) {
-    try { const arr = await fetchOL(st.q, st.olOffset); st.olOffset += PAGE; if (arr.length < PAGE) st.olDone = true; add(arr); }
-    catch (e) { st.olDone = true; failures++; st.olErr = e.message || 'nessuna risposta'; }
-  }
+  st.gDone = st.olDone = st.src >= SOURCES.length;
   if (!fresh.length && failures && st.first) throw new Error('rete');
   st.first = false;
   return fresh;
 }
 async function searchBooks(q) {
-  ui.search = { q, gIndex: 0, olOffset: 0, gDone: false, olDone: false, seen: new Set(), first: true };
+  ui.search = { q, src: 0, offs: [0, 0, 0, 0], gDone: false, olDone: false, seen: new Set(), first: true };
   return nextResults(ui.search);
 }
 function fromOpenLibrary(doc) {
@@ -620,7 +626,7 @@ function fromOpenLibrary(doc) {
   const subj = (doc.subject || []).slice(0, 30);
   return { title: doc.title || '', authors: (doc.author_name || []).join(', '), publisher: (doc.publisher || [])[0] || '', year: doc.first_publish_year ? String(doc.first_publish_year) : '',
     pages: doc.number_of_pages_median || '', isbn, cover: doc.cover_i ? `https://covers.openlibrary.org/b/id/${doc.cover_i}-M.jpg` : '',
-    genres: suggestGenres(subj), type: suggestType(subj, doc.title), fromApi: true };
+    genres: suggestGenres(subj), type: suggestType(subj, doc.title), lang: (doc.language || []).includes('ita') ? 'it' : '', fromApi: true };
 }
 function cleanIsbn(s) { return String(s || '').replace(/[^0-9Xx]/g, '').toUpperCase(); }
 async function handleIsbn(isbn) {
